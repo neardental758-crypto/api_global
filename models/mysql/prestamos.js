@@ -52,7 +52,8 @@ const Prestamos = sequelize.define(
         },
         pre_modulo: {
             type: DataTypes.STRING,
-            allowNull: true
+            allowNull: false,
+            defaultValue: ''
         }
     }
 );

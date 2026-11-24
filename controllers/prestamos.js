@@ -517,6 +517,10 @@ const createItem = async (req, res) => {
       }
     }
 
+    if (body.pre_modulo === undefined || body.pre_modulo === null) {
+      body.pre_modulo = '';
+    }
+
     const data = await prestamosModels.create(body);
     res.status(200).json({
       success: true,
