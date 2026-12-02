@@ -292,11 +292,11 @@ const HISTORICAL_APPROVED_DATA = {
     },
     microsoft_bogota: {
         '2025': [56, 285, 252, 152, 170, 174, 220, 232, 232, 250, 292, 320],
-        '2026': [310, 302, 316, 250, 268, 262, 280, 276, 292, 204, null, null]
+        '2026': [310, 302, 316, 250, 268, 262, 280, 276, 292, 280, null, null]
     },
     microsoft_medellin: {
         '2025': [4, 62, 34, 43, 56, 65, 63, 60, 60, 60, 60, 62],
-        '2026': [62, 56, 62, 0, 0, 0, 0, 30, 14, 11, null, null]
+        '2026': [62, 56, 62, 0, 0, 0, 0, 30, 14, 30, null, null]
     }
 };
 
@@ -360,21 +360,24 @@ function calculateImpact(trips, factors) {
  */
 async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate, companyPattern) {
     const safeStationName = stationName || 'Rosario';
+    const safeStationNoAccent = safeStationName.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const safeStationId = Number(stationId) || 0;
     const safeCompanyPattern = companyPattern || `%${safeStationName}%`;
+    const stationPattern = `%${safeStationName}%`;
+    const stationPatternNoAccent = `%${safeStationNoAccent}%`;
 
     // 1. Conteo de préstamos finalizados en el período
-    // pre_retiro_estacion almacena el nombre de la estación (ej: 'Carl Zeiss', 'Connecta')
     const tripsResult = await sequelize.query(`
         SELECT COUNT(*) AS total_prestamos
         FROM bc_prestamos
-        WHERE pre_retiro_estacion LIKE :stationPattern
+        WHERE (pre_retiro_estacion LIKE :stationPattern OR pre_retiro_estacion LIKE :stationPatternNoAccent)
           AND pre_estado IN ('FINALIZADA', 'finalizada', 'FINALIZADO')
           AND pre_retiro_fecha >= :startDate 
           AND pre_retiro_fecha < :endDate
     `, {
         replacements: {
-            stationPattern: `%${safeStationName}%`,
+            stationPattern,
+            stationPatternNoAccent,
             startDate,
             endDate
         },
@@ -382,6 +385,32 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
     });
 
     const totalViajes = tripsResult && tripsResult[0] ? Number(tripsResult[0].total_prestamos) || 0 : 0;
+
+    // 1b. Serie histórica mensual real (2025 y 2026) para la estación
+    const histRows = await sequelize.query(`
+        SELECT YEAR(pre_retiro_fecha) AS yr, MONTH(pre_retiro_fecha) AS mo, COUNT(*) AS total
+        FROM bc_prestamos
+        WHERE (pre_retiro_estacion LIKE :stationPattern OR pre_retiro_estacion LIKE :stationPatternNoAccent)
+          AND pre_estado IN ('FINALIZADA', 'finalizada', 'FINALIZADO')
+          AND pre_retiro_fecha >= '2025-01-01 00:00:00'
+          AND pre_retiro_fecha < '2027-01-01 00:00:00'
+        GROUP BY YEAR(pre_retiro_fecha), MONTH(pre_retiro_fecha)
+    `, {
+        replacements: { stationPattern, stationPatternNoAccent },
+        type: QueryTypes.SELECT
+    });
+
+    const historicalSeries = {
+        '2025': new Array(12).fill(0),
+        '2026': new Array(12).fill(null)
+    };
+    (histRows || []).forEach(r => {
+        const y = String(r.yr);
+        const mIdx = (Number(r.mo) || 0) - 1;
+        if ((y === '2025' || y === '2026') && mIdx >= 0 && mIdx < 12) {
+            historicalSeries[y][mIdx] = Number(r.total) || 0;
+        }
+    });
 
     // 2. Mantenimientos finalizados por tipo en el período
     const maintResult = await sequelize.query(`
@@ -421,14 +450,15 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
 
     const totalMantenimientos = preventivo + correctivo + general;
 
-    // 3. Usuarios habilitados y nuevos registros
+    // 3. Usuarios habilitados y nuevos registros filtrados por empresa
     const usersResult = await sequelize.query(`
         SELECT 
             SUM(CASE WHEN usu_habilitado = 1 THEN 1 ELSE 0 END) AS total_habilitados,
             SUM(CASE WHEN usu_created_at >= :startDate AND usu_created_at < :endDate THEN 1 ELSE 0 END) AS nuevos_registros
         FROM bc_usuarios
+        WHERE usu_empresa LIKE :safeCompanyPattern
     `, {
-        replacements: { startDate, endDate },
+        replacements: { startDate, endDate, safeCompanyPattern },
         type: QueryTypes.SELECT
     });
 
@@ -442,7 +472,7 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
             COUNT(*) AS total_viajes
         FROM bc_prestamos p
         LEFT JOIN bc_usuarios u ON p.pre_usuario = u.usu_documento
-        WHERE p.pre_retiro_estacion LIKE :stationPattern
+        WHERE (p.pre_retiro_estacion LIKE :stationPattern OR p.pre_retiro_estacion LIKE :stationPatternNoAccent)
           AND p.pre_estado IN ('FINALIZADA', 'finalizada', 'FINALIZADO')
           AND p.pre_retiro_fecha >= :startDate 
           AND p.pre_retiro_fecha < :endDate
@@ -451,7 +481,8 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
         LIMIT 5
     `, {
         replacements: {
-            stationPattern: `%${stationName}%`,
+            stationPattern,
+            stationPatternNoAccent,
             startDate,
             endDate
         },
@@ -537,6 +568,7 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
         calificacion: avgRating,
         calificacionTotal: totalRatings,
         calificacionDistribucion,
+        historicalSeries,
         topUsers: topUsers.length > 0 ? topUsers : ['Usuario Destacado 1', 'Usuario Destacado 2', 'Usuario Destacado 3']
     };
 }
@@ -892,7 +924,7 @@ const getMetrics = async (req, res) => {
             },
             microsoft: {
                 bogota: {
-                    viajes: 204,
+                    viajes: 280,
                     habilitados: 310,
                     nuevosRegistros: 18,
                     mantenimientos: { total: 204, preventivo: 18, correctivo: 3, general: 183, detalles: '18 preventivos, 3 correctivos, 27 diagnósticos, 44 rutinas' },
@@ -900,7 +932,7 @@ const getMetrics = async (req, res) => {
                     topUsers: ['Santiago Silva', 'Valentina Ruiz', 'Felipe Ortiz', 'Camilo Peña', 'Mariana Castro']
                 },
                 medellin: {
-                    viajes: 11,
+                    viajes: 30,
                     habilitados: 62,
                     nuevosRegistros: 2,
                     mantenimientos: { total: 11, preventivo: 2, correctivo: 1, general: 8, detalles: '2 preventivos, 8 diagnósticos' },
@@ -992,12 +1024,24 @@ const getMetrics = async (req, res) => {
                 metricsData.sites = [];
                 for (const site of clientDef.sites) {
                     const siteExtracted = await extractLiveSqlMetrics(site.stationName, site.stationId, startDate, endDate, companyPattern);
+                    const siteHistKey = `${client}_${site.id}`;
+                    const approvedSiteHist = HISTORICAL_APPROVED_DATA[siteHistKey] || null;
+                    const liveSeries = siteExtracted.historicalSeries || null;
+                    const mergedSiteHist = {
+                        '2025': approvedSiteHist && approvedSiteHist['2025'] ? [...approvedSiteHist['2025']] : (liveSeries ? [...liveSeries['2025']] : new Array(12).fill(0)),
+                        '2026': new Array(12).fill(null).map((_, idx) => {
+                            const appVal = approvedSiteHist && approvedSiteHist['2026'] ? approvedSiteHist['2026'][idx] : null;
+                            if (appVal !== null && appVal !== undefined) return appVal;
+                            return liveSeries && liveSeries['2026'] ? liveSeries['2026'][idx] : null;
+                        })
+                    };
                     metricsData.sites.push({
                         id: site.id,
                         name: site.name,
                         stationName: site.stationName,
                         features: site.features,
                         metrics: siteExtracted,
+                        historicalTrips: mergedSiteHist,
                         impact: calculateImpact(siteExtracted.viajes, site.impactFactors)
                     });
                 }
@@ -1006,6 +1050,19 @@ const getMetrics = async (req, res) => {
                 const singleExtracted = await extractLiveSqlMetrics(clientDef.stationName, clientDef.stationId, startDate, endDate, companyPattern);
                 if (clientDef.id === 'connecta' || clientDef.id === 'zol-funza') {
                     singleExtracted.subempresas = await extractTerranumSubcompanies(clientDef.id, clientDef.stationName, startDate, endDate);
+                }
+                const approvedHist = HISTORICAL_APPROVED_DATA[client] || null;
+                const liveSeries = singleExtracted.historicalSeries || null;
+                if (approvedHist || liveSeries) {
+                    metricsData.historicalTrips = {
+                        '2024': approvedHist && approvedHist['2024'] ? [...approvedHist['2024']] : undefined,
+                        '2025': approvedHist && approvedHist['2025'] ? [...approvedHist['2025']] : (liveSeries ? [...liveSeries['2025']] : new Array(12).fill(0)),
+                        '2026': new Array(12).fill(null).map((_, idx) => {
+                            const appVal = approvedHist && approvedHist['2026'] ? approvedHist['2026'][idx] : null;
+                            if (appVal !== null && appVal !== undefined) return appVal;
+                            return liveSeries && liveSeries['2026'] ? liveSeries['2026'][idx] : null;
+                        })
+                    };
                 }
                 metricsData.metrics = singleExtracted;
                 metricsData.impact = calculateImpact(singleExtracted.viajes, clientDef.impactFactors);
@@ -1016,7 +1073,7 @@ const getMetrics = async (req, res) => {
             console.log(`[SIVUC SQL] Extracción SQL en vivo completada exitosamente para ${clientDef.name}.`);
 
         } catch (dbErr) {
-            console.warn(`[SIVUC SQL] No se pudo consultar la base de datos en vivo (${dbErr.message}). Aplicando respaldo auditado de octubre 2026.`);
+            console.warn(`[SIVUC SQL] No se pudo consultar la base de datos en vivo (${dbErr.message}). Aplicando respaldo auditado.`);
             liveExtracted = false;
         }
 
@@ -1027,12 +1084,14 @@ const getMetrics = async (req, res) => {
             if (clientDef.hasMultipleSites) {
                 metricsData.sites = clientDef.sites.map(site => {
                     const siteSeed = fallbackSeed[site.id] || { viajes: 10, habilitados: 20, mantenimientos: { total: 10, preventivo: 5, correctivo: 2, general: 3 }, calificacion: 5, topUsers: [] };
+                    const siteHistKey = `${client}_${site.id}`;
                     return {
                         id: site.id,
                         name: site.name,
                         stationName: site.stationName,
                         features: site.features,
                         metrics: siteSeed,
+                        historicalTrips: HISTORICAL_APPROVED_DATA[siteHistKey] || null,
                         impact: calculateImpact(siteSeed.viajes, site.impactFactors)
                     };
                 });
