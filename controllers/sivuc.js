@@ -356,6 +356,64 @@ function calculateImpact(trips, factors) {
 }
 
 /**
+ * Calcula viajes exactamente igual que trips_calculation.service.ts (dashboard de Viajes):
+ * cada día calendario de un préstamo dentro del rango cuenta como 2 viajes (ida y vuelta).
+ */
+function countLoanTripsInRange(loans, rangeStart, rangeEndInclusive) {
+    let totalViajes = 0;
+    const startDay = new Date(rangeStart);
+    startDay.setHours(0, 0, 0, 0);
+    const endDay = new Date(rangeEndInclusive);
+    endDay.setHours(23, 59, 59, 999);
+
+    for (const loan of (loans || [])) {
+        if (!loan || !loan.pre_retiro_fecha) continue;
+        const fechaRetiro = new Date(loan.pre_retiro_fecha);
+        if (isNaN(fechaRetiro.getTime())) continue;
+
+        const estado = String(loan.pre_estado || '').toUpperCase();
+        const esActivo =
+            estado.includes('ACTIVA') ||
+            estado.includes('PERSONALIZADO') ||
+            estado.includes('EMERGENCIA') ||
+            estado.includes('PRESTADA');
+
+        let fechaDevolucion = null;
+        if (esActivo) {
+            fechaDevolucion = new Date(endDay);
+        } else if (loan.pre_devolucion_fecha) {
+            const parsedDev = new Date(loan.pre_devolucion_fecha);
+            if (!isNaN(parsedDev.getTime())) {
+                fechaDevolucion = parsedDev;
+            }
+        }
+        if (!fechaDevolucion) {
+            fechaDevolucion = new Date(fechaRetiro);
+            fechaDevolucion.setHours(23, 59, 59, 999);
+        }
+
+        if (fechaRetiro > endDay || fechaDevolucion < startDay) continue;
+
+        const effectiveStart = fechaRetiro < startDay ? startDay : fechaRetiro;
+        const effectiveEnd = fechaDevolucion > endDay ? endDay : fechaDevolucion;
+
+        const cursor = new Date(effectiveStart);
+        cursor.setHours(0, 0, 0, 0);
+        const limit = new Date(effectiveEnd);
+        limit.setHours(0, 0, 0, 0);
+
+        let dias = 0;
+        while (cursor <= limit) {
+            dias++;
+            cursor.setDate(cursor.getDate() + 1);
+        }
+        totalViajes += dias * 2;
+    }
+
+    return totalViajes;
+}
+
+/**
  * Extractor SQL Directo de la Base de Datos Ride
  */
 async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate, companyPattern) {
@@ -366,14 +424,39 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
     const stationPattern = `%${safeStationName}%`;
     const stationPatternNoAccent = `%${safeStationNoAccent}%`;
 
-    // 1. Conteo de préstamos finalizados en el período
-    const tripsResult = await sequelize.query(`
-        SELECT COUNT(*) AS total_prestamos
+    const rangeStartObj = new Date(String(startDate).replace(' ', 'T'));
+    const rangeEndInclusiveObj = new Date(new Date(String(endDate).replace(' ', 'T')).getTime() - 1000);
+
+    // 1. Préstamos del período con las mismas reglas del módulo de Viajes (finalizados + activos + >= 300s)
+    const tripsRows = await sequelize.query(`
+        SELECT pre_id, pre_usuario, pre_retiro_fecha, pre_devolucion_fecha, pre_estado, pre_dispositivo
         FROM bc_prestamos
         WHERE (pre_retiro_estacion LIKE :stationPattern OR pre_retiro_estacion LIKE :stationPatternNoAccent)
-          AND pre_estado IN ('FINALIZADA', 'finalizada', 'FINALIZADO')
-          AND pre_retiro_fecha >= :startDate 
-          AND pre_retiro_fecha < :endDate
+          AND pre_retiro_estacion IS NOT NULL
+          AND pre_retiro_estacion != 'Sin estación'
+          AND (
+              (pre_retiro_fecha >= :startDate AND pre_retiro_fecha < :endDate)
+              OR (
+                  pre_retiro_fecha < :startDate
+                  AND UPPER(pre_estado) IN ('FINALIZADA', 'FINALIZADO')
+                  AND pre_devolucion_fecha >= :startDate
+              )
+              OR (
+                  UPPER(pre_estado) IN ('ACTIVA', 'PRESTAMO PERSONALIZADO', 'PRESTAMO DE EMERGENCIA', 'PRESTADA')
+                  AND pre_retiro_fecha < :endDate
+              )
+          )
+          AND (
+              pre_dispositivo IN ('web_pp', 'web_pe')
+              OR (
+                  (pre_dispositivo IS NULL OR pre_dispositivo NOT IN ('web_pp', 'web_pe'))
+                  AND (
+                      pre_retiro_fecha IS NULL
+                      OR pre_devolucion_fecha IS NULL
+                      OR TIMESTAMPDIFF(SECOND, pre_retiro_fecha, pre_devolucion_fecha) >= 300
+                  )
+              )
+          )
     `, {
         replacements: {
             stationPattern,
@@ -384,17 +467,38 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
         type: QueryTypes.SELECT
     });
 
-    const totalViajes = tripsResult && tripsResult[0] ? Number(tripsResult[0].total_prestamos) || 0 : 0;
+    const totalViajes = countLoanTripsInRange(tripsRows, rangeStartObj, rangeEndInclusiveObj);
 
-    // 1b. Serie histórica mensual real (2025 y 2026) para la estación
-    const histRows = await sequelize.query(`
-        SELECT YEAR(pre_retiro_fecha) AS yr, MONTH(pre_retiro_fecha) AS mo, COUNT(*) AS total
+    // 1b. Serie histórica mensual real (2025 y 2026) con la misma regla (>= 300s y días * 2)
+    const histLoans = await sequelize.query(`
+        SELECT pre_retiro_fecha, pre_devolucion_fecha, pre_estado, pre_dispositivo
         FROM bc_prestamos
         WHERE (pre_retiro_estacion LIKE :stationPattern OR pre_retiro_estacion LIKE :stationPatternNoAccent)
-          AND pre_estado IN ('FINALIZADA', 'finalizada', 'FINALIZADO')
-          AND pre_retiro_fecha >= '2025-01-01 00:00:00'
-          AND pre_retiro_fecha < '2027-01-01 00:00:00'
-        GROUP BY YEAR(pre_retiro_fecha), MONTH(pre_retiro_fecha)
+          AND pre_retiro_estacion IS NOT NULL
+          AND pre_retiro_estacion != 'Sin estación'
+          AND (
+              (pre_retiro_fecha >= '2025-01-01 00:00:00' AND pre_retiro_fecha < '2027-01-01 00:00:00')
+              OR (
+                  pre_retiro_fecha < '2025-01-01 00:00:00'
+                  AND UPPER(pre_estado) IN ('FINALIZADA', 'FINALIZADO')
+                  AND pre_devolucion_fecha >= '2025-01-01 00:00:00'
+              )
+              OR (
+                  UPPER(pre_estado) IN ('ACTIVA', 'PRESTAMO PERSONALIZADO', 'PRESTAMO DE EMERGENCIA', 'PRESTADA')
+                  AND pre_retiro_fecha < '2027-01-01 00:00:00'
+              )
+          )
+          AND (
+              pre_dispositivo IN ('web_pp', 'web_pe')
+              OR (
+                  (pre_dispositivo IS NULL OR pre_dispositivo NOT IN ('web_pp', 'web_pe'))
+                  AND (
+                      pre_retiro_fecha IS NULL
+                      OR pre_devolucion_fecha IS NULL
+                      OR TIMESTAMPDIFF(SECOND, pre_retiro_fecha, pre_devolucion_fecha) >= 300
+                  )
+              )
+          )
     `, {
         replacements: { stationPattern, stationPatternNoAccent },
         type: QueryTypes.SELECT
@@ -404,13 +508,19 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
         '2025': new Array(12).fill(0),
         '2026': new Array(12).fill(null)
     };
-    (histRows || []).forEach(r => {
-        const y = String(r.yr);
-        const mIdx = (Number(r.mo) || 0) - 1;
-        if ((y === '2025' || y === '2026') && mIdx >= 0 && mIdx < 12) {
-            historicalSeries[y][mIdx] = Number(r.total) || 0;
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth();
+    for (const yr of [2025, 2026]) {
+        for (let mo = 0; mo < 12; mo++) {
+            if (yr === 2026 && (yr > curYear || (yr === curYear && mo > curMonth))) {
+                continue;
+            }
+            const mStart = new Date(yr, mo, 1, 0, 0, 0, 0);
+            const mEnd = new Date(yr, mo + 1, 0, 23, 59, 59, 999);
+            historicalSeries[String(yr)][mo] = countLoanTripsInRange(histLoans, mStart, mEnd);
         }
-    });
+    }
 
     // 2. Mantenimientos finalizados por tipo en el período
     const maintResult = await sequelize.query(`
@@ -668,15 +778,40 @@ async function extractTerranumSubcompanies(clientId, stationName, startDate, end
     ];
 
     try {
+        const rangeStartObj = new Date(String(startDate).replace(' ', 'T'));
+        const rangeEndInclusiveObj = new Date(new Date(String(endDate).replace(' ', 'T')).getTime() - 1000);
+
         const rows = await sequelize.query(`
-            SELECT u.usu_email, u.usu_empresa, u.usu_documento, COUNT(p.pre_id) AS viajes
+            SELECT u.usu_email, u.usu_empresa, u.usu_documento,
+                   p.pre_retiro_fecha, p.pre_devolucion_fecha, p.pre_estado, p.pre_dispositivo
             FROM bc_prestamos p
             INNER JOIN bc_usuarios u ON p.pre_usuario = u.usu_documento
             WHERE p.pre_retiro_estacion LIKE :stationPattern
-              AND p.pre_estado IN ('FINALIZADA', 'finalizada', 'FINALIZADO')
-              AND p.pre_retiro_fecha >= :startDate
-              AND p.pre_retiro_fecha < :endDate
-            GROUP BY u.usu_documento, u.usu_email, u.usu_empresa
+              AND p.pre_retiro_estacion IS NOT NULL
+              AND p.pre_retiro_estacion != 'Sin estación'
+              AND (
+                  (p.pre_retiro_fecha >= :startDate AND p.pre_retiro_fecha < :endDate)
+                  OR (
+                      p.pre_retiro_fecha < :startDate
+                      AND UPPER(p.pre_estado) IN ('FINALIZADA', 'FINALIZADO')
+                      AND p.pre_devolucion_fecha >= :startDate
+                  )
+                  OR (
+                      UPPER(p.pre_estado) IN ('ACTIVA', 'PRESTAMO PERSONALIZADO', 'PRESTAMO DE EMERGENCIA', 'PRESTADA')
+                      AND p.pre_retiro_fecha < :endDate
+                  )
+              )
+              AND (
+                  p.pre_dispositivo IN ('web_pp', 'web_pe')
+                  OR (
+                      (p.pre_dispositivo IS NULL OR p.pre_dispositivo NOT IN ('web_pp', 'web_pe'))
+                      AND (
+                          p.pre_retiro_fecha IS NULL
+                          OR p.pre_devolucion_fecha IS NULL
+                          OR TIMESTAMPDIFF(SECOND, p.pre_retiro_fecha, p.pre_devolucion_fecha) >= 300
+                      )
+                  )
+              )
         `, {
             replacements: { stationPattern: `%${stationName}%`, startDate, endDate },
             type: QueryTypes.SELECT
@@ -686,11 +821,13 @@ async function extractTerranumSubcompanies(clientId, stationName, startDate, end
             const grouped = {};
             rows.forEach(r => {
                 const subName = resolveTerranumSubcompanyName(r.usu_email, r.usu_empresa);
-                if (!grouped[subName]) grouped[subName] = { nombre: subName, viajes: 0, usuarios: 0 };
-                grouped[subName].viajes += Number(r.viajes) || 0;
-                grouped[subName].usuarios += 1;
+                if (!grouped[subName]) grouped[subName] = { nombre: subName, viajes: 0, usuariosSet: new Set() };
+                grouped[subName].viajes += countLoanTripsInRange([r], rangeStartObj, rangeEndInclusiveObj);
+                grouped[subName].usuariosSet.add(String(r.usu_documento));
             });
-            const list = Object.values(grouped).sort((a, b) => b.viajes - a.viajes);
+            const list = Object.values(grouped)
+                .map(g => ({ nombre: g.nombre, viajes: g.viajes, usuarios: g.usuariosSet.size }))
+                .sort((a, b) => b.viajes - a.viajes);
             if (list.length >= 2) return list;
         }
     } catch (err) {
