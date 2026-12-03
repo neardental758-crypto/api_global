@@ -474,6 +474,45 @@ const createItem = async (req, res) => {
       });
     }
 
+    if (body.pre_bicicleta) {
+      const existingBikeLoan = await prestamosModels.findOne({
+        where: {
+          pre_bicicleta: body.pre_bicicleta,
+          pre_estado: {
+            [Op.in]: ['ACTIVA', 'PRESTAMO PERSONALIZADO', 'PRESTAMO DE EMERGENCIA']
+          }
+        },
+        order: [['pre_id', 'DESC']]
+      });
+
+      if (existingBikeLoan) {
+        return res.status(400).json({
+          success: false,
+          message: `El vehículo ya tiene un préstamo activo en estado ${existingBikeLoan.pre_estado}`,
+          hasActiveBikeLoan: true,
+          activeState: existingBikeLoan.pre_estado
+        });
+      }
+
+      const bike = await Bicicleta.findByPk(body.pre_bicicleta);
+      if (!bike) {
+        return res.status(404).json({
+          success: false,
+          message: 'Vehículo no encontrado',
+          bikeNotFound: true
+        });
+      }
+
+      if (bike.bic_estado !== 'DISPONIBLE') {
+        return res.status(400).json({
+          success: false,
+          message: `El vehículo no está disponible para préstamo. Estado actual: ${bike.bic_estado}`,
+          bikeNotAvailable: true,
+          currentState: bike.bic_estado
+        });
+      }
+    }
+
     if (body.pre_dispositivo === 'web_pp' || body.pre_dispositivo === 'web_pe') {
       if (body.pre_retiro_fecha) {
         const fechaOriginal = new Date(body.pre_retiro_fecha);
@@ -577,13 +616,34 @@ const patchItem = async (req, res) => {
 const getItemByBicicleta = async (req, res) => {
   try {
     const bic_id = req.params.bic_id;
+    const onlyActive = req.query && req.query.activos === 'true';
+
+    const whereClause = {
+      pre_bicicleta: bic_id
+    };
+
+    if (onlyActive) {
+      whereClause.pre_estado = {
+        [Op.in]: ['ACTIVA', 'PRESTAMO PERSONALIZADO', 'PRESTAMO DE EMERGENCIA']
+      };
+    }
+
     const data = await prestamosModels.findOne({
-      where: {
-        pre_bicicleta: bic_id,
-        // pre_estado: 'PRESTAMO PERSONALIZADO'
-      },
+      where: whereClause,
       order: [['pre_id', 'DESC']]
     });
+
+    if (onlyActive) {
+      const bike = await Bicicleta.findByPk(bic_id, {
+        attributes: ['bic_id', 'bic_numero', 'bic_estado']
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: data || null,
+        bic_estado: bike ? bike.bic_estado : null
+      });
+    }
 
     if (!data) {
       return res.status(404).json({
