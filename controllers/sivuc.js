@@ -669,10 +669,33 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
         }
         : { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
 
+    // 6. Operario / Biciamigo asignado en sitio desde bc_agendamientos_operarios
+    let biciamigoEnSitio = null;
+    try {
+        const opRows = await sequelize.query(`
+            SELECT u.usu_nombre
+            FROM bc_agendamientos_operarios ao
+            INNER JOIN bc_usuarios u ON ao.operario_id = u.usu_documento
+            WHERE (ao.estacion_id LIKE :stationPattern OR ao.estacion_id LIKE :stationPatternNoAccent)
+              AND ao.activo = 1
+            ORDER BY ao.fecha_creacion DESC
+            LIMIT 1
+        `, {
+            replacements: { stationPattern, stationPatternNoAccent },
+            type: QueryTypes.SELECT
+        });
+        if (opRows && opRows[0] && opRows[0].usu_nombre) {
+            biciamigoEnSitio = String(opRows[0].usu_nombre).trim();
+        }
+    } catch (opErr) {
+        console.warn(`[SIVUC SQL] No se pudo consultar operario asignado (${opErr.message}).`);
+    }
+
     return {
         viajes: totalViajes,
         habilitados: habilitados > 0 ? habilitados : 250,
         nuevosRegistros: nuevosRegistros,
+        biciamigoEnSitio,
         mantenimientos: {
             total: totalMantenimientos,
             preventivo,
