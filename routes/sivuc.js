@@ -4,6 +4,7 @@ const {
     getClients, 
     getMetrics, 
     saveDraft, 
+    deleteDraft,
     publishReport 
 } = require('../controllers/sivuc');
 
@@ -13,8 +14,9 @@ router.get('/clients', getClients);
 // Métricas propuestas (Ride SQL + históricos + cálculo de impacto)
 router.get('/metrics', getMetrics);
 
-// Guardado y recuperación de borradores para Vanessa
+// Guardado, recuperación y eliminación de borradores para Vanessa
 router.post('/draft', saveDraft);
+router.delete('/draft', deleteDraft);
 
 // Publicación de informe final
 router.post('/publish', publishReport);

@@ -1197,9 +1197,38 @@ const publishReport = async (req, res) => {
     }
 };
 
+const deleteDraft = async (req, res) => {
+    try {
+        const { client, period } = req.query;
+
+        if (!client || !period) {
+            return res.status(400).json({
+                success: false,
+                error: 'client y period son obligatorios'
+            });
+        }
+
+        const draftFileName = `${client}_${String(period).replace('/', '_')}.json`;
+        const draftPath = path.join(DRAFTS_DIR, draftFileName);
+
+        if (fs.existsSync(draftPath)) {
+            fs.unlinkSync(draftPath);
+        }
+
+        res.status(200).json({
+            success: true,
+            message: 'Borrador eliminado correctamente'
+        });
+    } catch (error) {
+        console.error('[SIVUC] Error en deleteDraft:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+};
+
 module.exports = {
     getClients,
     getMetrics,
     saveDraft,
+    deleteDraft,
     publishReport
 };
