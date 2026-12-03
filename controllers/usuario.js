@@ -551,6 +551,7 @@ const createUserComplete = async (req, res) => {
             usu_empresa: empresa.emp_nombre, // Nombre exacto de la empresa
             usu_ciudad: "Dashboard",
             usu_habilitado: habilitado,
+            usu_fecha_activacion: habilitado ? new Date() : null,
             usu_calificacion: 5,
             usu_viajes: 0,
             usu_edad: 0,
@@ -738,6 +739,20 @@ const patchItem = async (req, res) => {
         if (updates && Object.prototype.hasOwnProperty.call(updates, "usu_img")) {
             console.log("PATCH REQUEST INCLUDES PROFILE PHOTO update:", updates.usu_img);
             updates.usu_updated_at = new Date();
+        }
+
+        if (
+            updates &&
+            Object.prototype.hasOwnProperty.call(updates, "usu_habilitado") &&
+            Number(updates.usu_habilitado) === 1 &&
+            !Object.prototype.hasOwnProperty.call(updates, "usu_fecha_activacion")
+        ) {
+            const currentUser = await usuarioModels.findByPk(usu_documento, {
+                attributes: ["usu_fecha_activacion"],
+            });
+            if (currentUser && !currentUser.usu_fecha_activacion) {
+                updates.usu_fecha_activacion = new Date();
+            }
         }
 
         const [affectedRows] = await usuarioModels.update(updates, {

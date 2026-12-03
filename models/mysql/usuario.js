@@ -68,6 +68,10 @@ const Usuario = sequelize.define(
         },
         usu_updated_at: {
             type: DataTypes.DATE,
+        },
+        usu_fecha_activacion: {
+            type: DataTypes.DATE,
+            allowNull: true,
         }
     },
     {

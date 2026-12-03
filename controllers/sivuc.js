@@ -450,11 +450,16 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
 
     const totalMantenimientos = preventivo + correctivo + general;
 
-    // 3. Usuarios habilitados y nuevos registros filtrados por empresa
+    // 3. Usuarios habilitados y nuevos activados filtrados por empresa
     const usersResult = await sequelize.query(`
         SELECT 
             SUM(CASE WHEN usu_habilitado = 1 THEN 1 ELSE 0 END) AS total_habilitados,
-            SUM(CASE WHEN usu_created_at >= :startDate AND usu_created_at < :endDate THEN 1 ELSE 0 END) AS nuevos_registros
+            SUM(CASE 
+                WHEN usu_habilitado = 1 
+                 AND COALESCE(usu_fecha_activacion, usu_created_at) >= :startDate 
+                 AND COALESCE(usu_fecha_activacion, usu_created_at) < :endDate 
+                THEN 1 ELSE 0 
+            END) AS nuevos_registros
         FROM bc_usuarios
         WHERE usu_empresa LIKE :safeCompanyPattern
     `, {
@@ -557,7 +562,7 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
     return {
         viajes: totalViajes,
         habilitados: habilitados > 0 ? habilitados : 250,
-        nuevosRegistros: nuevosRegistros > 0 ? nuevosRegistros : 12,
+        nuevosRegistros: nuevosRegistros,
         mantenimientos: {
             total: totalMantenimientos,
             preventivo,

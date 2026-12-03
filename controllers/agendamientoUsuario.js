@@ -175,7 +175,11 @@ const patchItem = async (req, res) => {
                 return res.status(404).send('No se encontró el usuario asociado al test drive');
             }
 
-            await usuario.update({ usu_habilitado: 1 }, { transaction });
+            const updateUsuarioData = { usu_habilitado: 1 };
+            if (!usuario.usu_fecha_activacion) {
+                updateUsuarioData.usu_fecha_activacion = new Date();
+            }
+            await usuario.update(updateUsuarioData, { transaction });
         }
 
         await transaction.commit();
@@ -256,7 +260,7 @@ const sendApprovalEmail = async (req, res) => {
         }
 
         await Usuario.update(
-            { usu_habilitado: "1" },
+            { usu_habilitado: "1", ...(usuario.usu_fecha_activacion ? {} : { usu_fecha_activacion: new Date() }) },
             { where: { usu_documento: userDocument } }
         );
 
