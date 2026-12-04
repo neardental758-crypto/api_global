@@ -125,17 +125,21 @@ const getUsuariosCountByOrganization = async (req, res) => {
       const fechaInicioStr = startDate.slice(0, 19).replace('T', ' ');
       const fechaFinStr = endDate.slice(0, 19).replace('T', ' ');
 
+      const db = usuarioModels.sequelize;
       usuariosNuevos = await usuarioModels.count({
         where: {
           usu_empresa: empresa.emp_nombre,
+          usu_habilitado: 1,
           [Op.or]: [
             { usu_prueba: 0 },
             { usu_prueba: { [Op.is]: null } }
           ],
-          usu_created_at: {
-            [Op.not]: null,
-            [Op.between]: [fechaInicioStr, fechaFinStr]
-          }
+          [Op.and]: [
+            db.where(
+              db.fn('COALESCE', db.col('usu_fecha_activacion'), db.col('usu_created_at')),
+              { [Op.between]: [fechaInicioStr, fechaFinStr] }
+            )
+          ]
         }
       });
 
@@ -242,12 +246,16 @@ const getUsersByStation = async (req, res) => {
         const fechaInicioStr = startDate.slice(0, 19).replace('T', ' ');
         const fechaFinStr = endDate.slice(0, 19).replace('T', ' ');
 
+        const db = usuarioModels.sequelize;
         const newUsersQuery = {
           ...baseQuery,
-          usu_created_at: {
-            [Op.not]: null,
-            [Op.between]: [fechaInicioStr, fechaFinStr]
-          }
+          usu_habilitado: 1,
+          [Op.and]: [
+            db.where(
+              db.fn('COALESCE', db.col('usu_fecha_activacion'), db.col('usu_created_at')),
+              { [Op.between]: [fechaInicioStr, fechaFinStr] }
+            )
+          ]
         };
 
         newUsers = await usuarioModels.count({ where: newUsersQuery });
