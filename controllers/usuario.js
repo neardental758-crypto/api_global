@@ -496,22 +496,25 @@ const createUserComplete = async (req, res) => {
             }
         }
 
-        // 4. Crear primero el registro extendido (para satisfacer la clave foránea)
-        await registroExtModels.create({
-            idUser: body.idNumber,
-            transporte_primario: 'No especificado',
-            tiempo_casa_trabajo: '0',
-            tiempo_trabajo_casa: '0',
-            dias_trabajo: '5',
-            satisfaccion_transporte: 3,
-            dinero_gastado_tranporte: '0',
-            factor_principal_modo_transporte: 'Dashboard',
-            alternativas: 'Dashboard',
-            percepcion_movilizarce_bici: 'Positiva',
-            barreras_movilizarce_bici: 'Ninguna',
-            beneficios_movilizarce_bici: 'Salud',
-            dias_semana_ejercicio: 0
-        }, { transaction });
+        // 4. Crear primero el registro extendido si no existe (para satisfacer la clave foránea)
+        const existingExt = await registroExtModels.findByPk(body.idNumber, { transaction });
+        if (!existingExt) {
+            await registroExtModels.create({
+                idUser: body.idNumber,
+                transporte_primario: 'No especificado',
+                tiempo_casa_trabajo: '0',
+                tiempo_trabajo_casa: '0',
+                dias_trabajo: '5',
+                satisfaccion_transporte: 3,
+                dinero_gastado_tranporte: '0',
+                factor_principal_modo_transporte: 'Dashboard',
+                alternativas: 'Dashboard',
+                percepcion_movilizarce_bici: 'Positiva',
+                barreras_movilizarce_bici: 'Ninguna',
+                beneficios_movilizarce_bici: 'Salud',
+                dias_semana_ejercicio: 0
+            }, { transaction });
+        }
 
         // 5. Crear el usuario con el nombre de empresa correcto
         const nombre = body && body.nombre ? String(body.nombre) : "";
@@ -544,10 +547,27 @@ const createUserComplete = async (req, res) => {
             });
         }
 
+        const usuTipoDocumento = body && (body.usu_tipo_documento || body.idType)
+            ? String(body.usu_tipo_documento || body.idType)
+            : 'Cédula';
+        const rawPassword = body && (body.usu_password || body.password)
+            ? String(body.usu_password || body.password)
+            : "";
+        const usuPassword = rawPassword ? await encrypt(rawPassword) : "";
+        const usuTelefono = body && (body.usu_telefono || body.phoneNumber)
+            ? String(body.usu_telefono || body.phoneNumber)
+            : '0';
+        const usuCreatedAt = body && body.creacion && !isNaN(new Date(body.creacion).getTime())
+            ? new Date(body.creacion)
+            : new Date();
+
         const usuarioCreado = await usuarioModels.create({
             usu_documento: body.idNumber,
+            usu_tipo_documento: usuTipoDocumento,
             usu_nombre: fullName || body.nombre,
             usu_email: email,
+            usu_password: usuPassword,
+            usu_telefono: usuTelefono,
             usu_empresa: empresa.emp_nombre, // Nombre exacto de la empresa
             usu_ciudad: "Dashboard",
             usu_habilitado: habilitado,
@@ -563,7 +583,7 @@ const createUserComplete = async (req, res) => {
             usu_recorrido: '0',
             usu_roles_carpooling: body.rol_dash,
             usu_rol_dash: body.rol_dash,
-            usu_created_at: body.creacion || new Date().toISOString(),
+            usu_created_at: usuCreatedAt,
             usu_prueba: Number(usuPrueba) === 1 ? 1 : 0,
             usu_modulo_carpooling: false
         }, { transaction });
