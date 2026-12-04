@@ -517,7 +517,10 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
                 continue;
             }
             const mStart = new Date(yr, mo, 1, 0, 0, 0, 0);
-            const mEnd = new Date(yr, mo + 1, 0, 23, 59, 59, 999);
+            let mEnd = new Date(yr, mo + 1, 0, 23, 59, 59, 999);
+            if (yr === curYear && mo === curMonth && now < mEnd) {
+                mEnd = now;
+            }
             historicalSeries[String(yr)][mo] = countLoanTripsInRange(histLoans, mStart, mEnd);
         }
     }
