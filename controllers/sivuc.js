@@ -423,6 +423,7 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
     const safeCompanyPattern = companyPattern || `%${safeStationName}%`;
     const stationPattern = `%${safeStationName}%`;
     const stationPatternNoAccent = `%${safeStationNoAccent}%`;
+    const stationPatternNoSpace = `%${safeStationNoAccent.replace(/\s+/g, '')}%`;
 
     const rangeStartObj = new Date(String(startDate).replace(' ', 'T'));
     const rangeEndInclusiveObj = new Date(new Date(String(endDate).replace(' ', 'T')).getTime() - 1000);
@@ -431,7 +432,7 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
     const tripsRows = await sequelize.query(`
         SELECT pre_id, pre_usuario, pre_retiro_fecha, pre_devolucion_fecha, pre_estado, pre_dispositivo
         FROM bc_prestamos
-        WHERE (pre_retiro_estacion LIKE :stationPattern OR pre_retiro_estacion LIKE :stationPatternNoAccent)
+        WHERE (pre_retiro_estacion LIKE :stationPattern OR pre_retiro_estacion LIKE :stationPatternNoAccent OR pre_retiro_estacion LIKE :stationPatternNoSpace)
           AND pre_retiro_estacion IS NOT NULL
           AND pre_retiro_estacion != 'Sin estación'
           AND (
@@ -461,6 +462,7 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
         replacements: {
             stationPattern,
             stationPatternNoAccent,
+            stationPatternNoSpace,
             startDate,
             endDate
         },
@@ -473,7 +475,7 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
     const histLoans = await sequelize.query(`
         SELECT pre_retiro_fecha, pre_devolucion_fecha, pre_estado, pre_dispositivo
         FROM bc_prestamos
-        WHERE (pre_retiro_estacion LIKE :stationPattern OR pre_retiro_estacion LIKE :stationPatternNoAccent)
+        WHERE (pre_retiro_estacion LIKE :stationPattern OR pre_retiro_estacion LIKE :stationPatternNoAccent OR pre_retiro_estacion LIKE :stationPatternNoSpace)
           AND pre_retiro_estacion IS NOT NULL
           AND pre_retiro_estacion != 'Sin estación'
           AND (
@@ -500,7 +502,7 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
               )
           )
     `, {
-        replacements: { stationPattern, stationPatternNoAccent },
+        replacements: { stationPattern, stationPatternNoAccent, stationPatternNoSpace },
         type: QueryTypes.SELECT
     });
 
@@ -601,6 +603,7 @@ async function extractLiveSqlMetrics(stationName, stationId, startDate, endDate,
         replacements: {
             stationPattern,
             stationPatternNoAccent,
+            stationPatternNoSpace,
             startDate,
             endDate
         },
@@ -819,13 +822,15 @@ async function extractTerranumSubcompanies(clientId, stationName, startDate, end
     try {
         const rangeStartObj = new Date(String(startDate).replace(' ', 'T'));
         const rangeEndInclusiveObj = new Date(new Date(String(endDate).replace(' ', 'T')).getTime() - 1000);
+        const stationPattern = `%${stationName}%`;
+        const stationPatternNoSpace = `%${String(stationName || '').replace(/\s+/g, '')}%`;
 
         const rows = await sequelize.query(`
             SELECT u.usu_email, u.usu_empresa, u.usu_documento,
                    p.pre_retiro_fecha, p.pre_devolucion_fecha, p.pre_estado, p.pre_dispositivo
             FROM bc_prestamos p
             INNER JOIN bc_usuarios u ON p.pre_usuario = u.usu_documento
-            WHERE p.pre_retiro_estacion LIKE :stationPattern
+            WHERE (p.pre_retiro_estacion LIKE :stationPattern OR p.pre_retiro_estacion LIKE :stationPatternNoSpace)
               AND p.pre_retiro_estacion IS NOT NULL
               AND p.pre_retiro_estacion != 'Sin estación'
               AND (
@@ -852,7 +857,7 @@ async function extractTerranumSubcompanies(clientId, stationName, startDate, end
                   )
               )
         `, {
-            replacements: { stationPattern: `%${stationName}%`, startDate, endDate },
+            replacements: { stationPattern, stationPatternNoSpace, startDate, endDate },
             type: QueryTypes.SELECT
         });
 
@@ -886,12 +891,14 @@ async function extractTerranumMonthlyMatrix(clientId, stationName, startDate) {
     const yearEnd = `${yr + 1}-01-01 00:00:00`;
 
     try {
+        const stationPattern = `%${stationName}%`;
+        const stationPatternNoSpace = `%${String(stationName || '').replace(/\s+/g, '')}%`;
         const rows = await sequelize.query(`
             SELECT u.usu_email, u.usu_empresa, u.usu_documento,
                    p.pre_retiro_fecha, p.pre_devolucion_fecha, p.pre_estado, p.pre_dispositivo
             FROM bc_prestamos p
             INNER JOIN bc_usuarios u ON p.pre_usuario = u.usu_documento
-            WHERE p.pre_retiro_estacion LIKE :stationPattern
+            WHERE (p.pre_retiro_estacion LIKE :stationPattern OR p.pre_retiro_estacion LIKE :stationPatternNoSpace)
               AND p.pre_retiro_estacion IS NOT NULL
               AND p.pre_retiro_estacion != 'Sin estación'
               AND (
@@ -918,7 +925,7 @@ async function extractTerranumMonthlyMatrix(clientId, stationName, startDate) {
                   )
               )
         `, {
-            replacements: { stationPattern: `%${stationName}%`, yearStart, yearEnd },
+            replacements: { stationPattern, stationPatternNoSpace, yearStart, yearEnd },
             type: QueryTypes.SELECT
         });
 
