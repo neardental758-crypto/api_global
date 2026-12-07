@@ -750,7 +750,20 @@ function resolveTerranumSubcompanyName(email, empresa) {
         'preveo.com.co': 'Preveo',
         'boterosoto.com.co': 'Botero Soto',
         'phrlegal.com': 'PHR Legal',
-        'gestiondelriesgo.gov.co': 'UNGRD'
+        'gestiondelriesgo.gov.co': 'UNGRD',
+        'casalimpia.com': 'Casa Limpia',
+        'casalimpia.com.co': 'Casa Limpia',
+        'csra.com': 'CSRA',
+        'colsubsidio.com': 'Colsubsidio',
+        'ford.com': 'Ford',
+        'logisticol.com': 'Logisticol',
+        'logisticol.com.co': 'Logisticol',
+        'atica.com.co': 'Industria Ambiental Ática',
+        'talencoop.com': 'Talencoop',
+        'sbdinc.com': 'Black and Decker',
+        'blackanddecker.com': 'Black and Decker',
+        'scotiacontacto.com': 'Scotiacontacto',
+        'cloudstaff.com': 'Cloudstaff'
     };
     if (domain && domainMap[domain]) return domainMap[domain];
     if (domain && !['gmail.com', 'hotmail.com', 'outlook.com', 'outlook.es', 'yahoo.com'].includes(domain)) {
@@ -861,6 +874,107 @@ async function extractTerranumSubcompanies(clientId, stationName, startDate, end
     }
 
     return clientId === 'connecta' ? defaultConnecta : defaultZolFunza;
+}
+
+/**
+ * Matriz mensual de viajes por subempresa (Ene..Dic) para clientes Terranum (Connecta y Zol Funza)
+ */
+async function extractTerranumMonthlyMatrix(clientId, stationName, startDate) {
+    const yearMatch = String(startDate || '').match(/^(\d{4})/);
+    const yr = yearMatch ? parseInt(yearMatch[1], 10) : new Date().getFullYear();
+    const yearStart = `${yr}-01-01 00:00:00`;
+    const yearEnd = `${yr + 1}-01-01 00:00:00`;
+
+    try {
+        const rows = await sequelize.query(`
+            SELECT u.usu_email, u.usu_empresa, u.usu_documento,
+                   p.pre_retiro_fecha, p.pre_devolucion_fecha, p.pre_estado, p.pre_dispositivo
+            FROM bc_prestamos p
+            INNER JOIN bc_usuarios u ON p.pre_usuario = u.usu_documento
+            WHERE p.pre_retiro_estacion LIKE :stationPattern
+              AND p.pre_retiro_estacion IS NOT NULL
+              AND p.pre_retiro_estacion != 'Sin estación'
+              AND (
+                  (p.pre_retiro_fecha >= :yearStart AND p.pre_retiro_fecha < :yearEnd)
+                  OR (
+                      p.pre_retiro_fecha < :yearStart
+                      AND UPPER(p.pre_estado) IN ('FINALIZADA', 'FINALIZADO')
+                      AND p.pre_devolucion_fecha >= :yearStart
+                  )
+                  OR (
+                      UPPER(p.pre_estado) IN ('ACTIVA', 'PRESTAMO PERSONALIZADO', 'PRESTAMO DE EMERGENCIA', 'PRESTADA')
+                      AND p.pre_retiro_fecha < :yearEnd
+                  )
+              )
+              AND (
+                  p.pre_dispositivo IN ('web_pp', 'web_pe')
+                  OR (
+                      (p.pre_dispositivo IS NULL OR p.pre_dispositivo NOT IN ('web_pp', 'web_pe'))
+                      AND (
+                          p.pre_retiro_fecha IS NULL
+                          OR p.pre_devolucion_fecha IS NULL
+                          OR TIMESTAMPDIFF(SECOND, p.pre_retiro_fecha, p.pre_devolucion_fecha) >= 300
+                      )
+                  )
+              )
+        `, {
+            replacements: { stationPattern: `%${stationName}%`, yearStart, yearEnd },
+            type: QueryTypes.SELECT
+        });
+
+        const byCompany = {};
+        (rows || []).forEach(r => {
+            const subName = resolveTerranumSubcompanyName(r.usu_email, r.usu_empresa);
+            if (!byCompany[subName]) byCompany[subName] = [];
+            byCompany[subName].push(r);
+        });
+
+        const now = new Date();
+        const curYear = now.getFullYear();
+        const curMonth = now.getMonth();
+        const monthlyTotals = new Array(12).fill(0);
+
+        const matrixRows = Object.keys(byCompany).map(nombre => {
+            const loans = byCompany[nombre];
+            const meses = new Array(12).fill(0);
+            let total = 0;
+
+            for (let mo = 0; mo < 12; mo++) {
+                if (yr > curYear || (yr === curYear && mo > curMonth)) {
+                    meses[mo] = 0;
+                    continue;
+                }
+                const mStart = new Date(yr, mo, 1, 0, 0, 0, 0);
+                let mEnd = new Date(yr, mo + 1, 0, 23, 59, 59, 999);
+                if (yr === curYear && mo === curMonth && now < mEnd) {
+                    mEnd = now;
+                }
+                const val = countLoanTripsInRange(loans, mStart, mEnd);
+                meses[mo] = val;
+                monthlyTotals[mo] += val;
+                total += val;
+            }
+
+            return { nombre, meses, total };
+        }).sort((a, b) => b.total - a.total);
+
+        const grandTotal = monthlyTotals.reduce((acc, v) => acc + v, 0);
+
+        return {
+            year: yr,
+            rows: matrixRows,
+            monthlyTotals,
+            grandTotal
+        };
+    } catch (err) {
+        console.warn(`[SIVUC Terranum] Error generando matriz mensual (${err.message}).`);
+        return {
+            year: yr,
+            rows: [],
+            monthlyTotals: new Array(12).fill(0),
+            grandTotal: 0
+        };
+    }
 }
 
 function getCompanySqlPattern(clientDef) {
@@ -1218,6 +1332,7 @@ const getMetrics = async (req, res) => {
                 const singleExtracted = await extractLiveSqlMetrics(clientDef.stationName, clientDef.stationId, startDate, endDate, companyPattern);
                 if (clientDef.id === 'connecta' || clientDef.id === 'zol-funza') {
                     singleExtracted.subempresas = await extractTerranumSubcompanies(clientDef.id, clientDef.stationName, startDate, endDate);
+                    singleExtracted.subempresasMensuales = await extractTerranumMonthlyMatrix(clientDef.id, clientDef.stationName, startDate);
                 }
                 const approvedHist = HISTORICAL_APPROVED_DATA[client] || null;
                 const liveSeries = singleExtracted.historicalSeries || null;
