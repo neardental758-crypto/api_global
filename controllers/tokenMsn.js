@@ -494,6 +494,7 @@ const sendNotificationMessage = async (req, res) => {
         hnot_organizacion_id: organizationId,
         hnot_titulo: subject || 'Notificación',
         hnot_mensaje: message || '',
+        hnot_imagen: imageUrl || null,
         hnot_tipo_mensaje: messageType,
         hnot_destinatarios: JSON.stringify(recipientList),
         hnot_destinatarios_conteo: targetUsers.length,
@@ -529,7 +530,7 @@ const sendNotificationMessage = async (req, res) => {
 const getNotificationHistory = async (req, res) => {
   try {
     const { organizationId } = req.params;
-    const { startDate, endDate, search, messageType } = req.query;
+    const { startDate, endDate, search, messageType, onlyWithImage } = req.query;
 
     const whereClause = {
       hnot_organizacion_id: organizationId
@@ -549,6 +550,16 @@ const getNotificationHistory = async (req, res) => {
     // Filtro por tipo de mensaje
     if (messageType && messageType !== 'all') {
       whereClause.hnot_tipo_mensaje = messageType;
+    }
+
+    // Filtro opcional: solo registros que incluyen imagen
+    if (onlyWithImage === 'true') {
+      whereClause.hnot_imagen = {
+        [Op.and]: [
+          { [Op.ne]: null },
+          { [Op.ne]: '' }
+        ]
+      };
     }
 
     // Búsqueda general en título, mensaje o remitente

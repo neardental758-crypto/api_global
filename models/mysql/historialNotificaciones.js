@@ -21,6 +21,10 @@ const HistorialNotificaciones = sequelize.define(
         hnot_mensaje: {
             type: DataTypes.TEXT,
         },
+        hnot_imagen: {
+            type: DataTypes.TEXT('long'),
+            allowNull: true,
+        },
         hnot_tipo_mensaje: {
             type: DataTypes.STRING,
         },

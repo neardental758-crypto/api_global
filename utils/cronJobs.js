@@ -913,6 +913,7 @@ const verificarNotificacionesProgramadas = async () => {
             hnot_organizacion_id: organizationId,
             hnot_titulo: task.prog_titulo,
             hnot_mensaje: task.prog_mensaje,
+            hnot_imagen: task.prog_image_url || null,
             hnot_tipo_mensaje: task.prog_tipo_mensaje,
             hnot_destinatarios: JSON.stringify(recipientList),
             hnot_destinatarios_conteo: filteredUsers.length,
