@@ -12,6 +12,26 @@ const admin = require('../config/firebase');
 const { Op } = require('sequelize');
 const nodemailer = require('nodemailer');
 
+let hnotImagenChecked = false;
+const ensureHistorialImagenColumn = async () => {
+  if (hnotImagenChecked) return;
+  try {
+    const sequelize = HistorialNotificaciones.sequelize;
+    const [cols] = await sequelize.query(
+      "SHOW COLUMNS FROM bc_historial_notificaciones LIKE 'hnot_imagen'"
+    );
+    if (!cols || cols.length === 0) {
+      await sequelize.query(
+        "ALTER TABLE bc_historial_notificaciones ADD COLUMN hnot_imagen LONGTEXT NULL AFTER hnot_mensaje"
+      );
+      console.log('✅ Columna hnot_imagen agregada automáticamente a bc_historial_notificaciones.');
+    }
+    hnotImagenChecked = true;
+  } catch (err) {
+    console.warn('⚠️ No se pudo verificar/crear la columna hnot_imagen:', err.message);
+  }
+};
+
 
 const getItems = async (req, res) => {
     try {
@@ -488,6 +508,7 @@ const sendNotificationMessage = async (req, res) => {
 
     // Guardar en el historial de la base de datos
     try {
+      await ensureHistorialImagenColumn();
       const recipientList = targetUsers.map(u => u.email || u.documento);
       await HistorialNotificaciones.create({
         hnot_remitente: req.body.remitente || 'Sistema',
@@ -529,6 +550,7 @@ const sendNotificationMessage = async (req, res) => {
 
 const getNotificationHistory = async (req, res) => {
   try {
+    await ensureHistorialImagenColumn();
     const { organizationId } = req.params;
     const { startDate, endDate, search, messageType, onlyWithImage } = req.query;
 
