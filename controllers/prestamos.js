@@ -1,5 +1,5 @@
 const { matchedData } = require('express-validator');
-const { prestamosModels } = require('../models');
+const { prestamosModels, reservasModels } = require('../models');
 const Usuario = require('../models/mysql/usuario');
 const Estacion = require('../models/mysql/estacion');
 const Empresa = require('../models/mysql/empresa');
@@ -503,7 +503,24 @@ const createItem = async (req, res) => {
         });
       }
 
-      if (bike.bic_estado !== 'DISPONIBLE') {
+      if (bike.bic_estado === 'RESERVADA') {
+        const reservaActivaUsuario = await reservasModels.findOne({
+          where: {
+            res_bicicleta: body.pre_bicicleta,
+            res_usuario: body.pre_usuario,
+            res_estado: 'ACTIVA'
+          }
+        });
+
+        if (!reservaActivaUsuario) {
+          return res.status(400).json({
+            success: false,
+            message: 'El vehículo está reservado por otro usuario o no tiene una reserva activa válida.',
+            bikeNotAvailable: true,
+            currentState: bike.bic_estado
+          });
+        }
+      } else if (bike.bic_estado !== 'DISPONIBLE') {
         return res.status(400).json({
           success: false,
           message: `El vehículo no está disponible para préstamo. Estado actual: ${bike.bic_estado}`,

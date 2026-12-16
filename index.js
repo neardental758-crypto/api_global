@@ -17,7 +17,8 @@ const {
   startParqueoVencimientoCleanup, 
   startPrestamosVencidosNotification,
   startScheduledNotifications,
-  startMantenimientoPersonalizadoCron
+  startMantenimientoPersonalizadoCron,
+  startBicicletasReservadasConciliacion
 } = require('./utils/cronJobs');
 const path = require('path');
 
@@ -37,6 +38,7 @@ startParqueoVencimientoCleanup();
 startPrestamosVencidosNotification();
 startScheduledNotifications();
 startMantenimientoPersonalizadoCron();
+startBicicletasReservadasConciliacion();
 
 //RUTAS
 app.use("/api", require("./routes/"));

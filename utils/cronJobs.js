@@ -960,6 +960,76 @@ const startMantenimientoPersonalizadoCron = () => {
   });
 };
 
+const conciliarBicicletasReservadas = async () => {
+  try {
+    const bicicletas = await bicicletasModels.findAll({
+      where: {
+        bic_estado: {
+          [Op.in]: ['RESERVADA', 'VENCIDA']
+        }
+      },
+      attributes: ['bic_id', 'bic_estado']
+    });
+
+    if (!bicicletas || bicicletas.length === 0) {
+      return;
+    }
+
+    const bicicletasALiberar = [];
+    const reservadasIds = [];
+
+    for (const bici of bicicletas) {
+      if (bici.bic_estado === 'VENCIDA') {
+        bicicletasALiberar.push(bici.bic_id);
+      } else if (bici.bic_estado === 'RESERVADA') {
+        reservadasIds.push(bici.bic_id);
+      }
+    }
+
+    if (reservadasIds.length > 0) {
+      const reservasActivas = await reservasModels.findAll({
+        where: {
+          res_bicicleta: { [Op.in]: reservadasIds },
+          res_estado: 'ACTIVA'
+        },
+        attributes: ['res_bicicleta']
+      });
+
+      const bicisConReservaActiva = new Set(
+        reservasActivas.map((r) => String(r.res_bicicleta))
+      );
+
+      for (const bicId of reservadasIds) {
+        if (!bicisConReservaActiva.has(String(bicId))) {
+          bicicletasALiberar.push(bicId);
+        }
+      }
+    }
+
+    if (bicicletasALiberar.length > 0) {
+      const [actualizadas] = await bicicletasModels.update(
+        { bic_estado: 'DISPONIBLE' },
+        {
+          where: {
+            bic_id: { [Op.in]: bicicletasALiberar },
+            bic_estado: { [Op.in]: ['RESERVADA', 'VENCIDA'] }
+          }
+        }
+      );
+
+      if (actualizadas > 0) {
+        console.log(`🚲 [CRON CONCILIACIÓN RESERVAS] Se liberaron ${actualizadas} bicicletas a DISPONIBLE: [${bicicletasALiberar.join(', ')}]`);
+      }
+    }
+  } catch (error) {
+    console.error('❌ Error en cron de conciliación de bicicletas reservadas/vencidas:', error);
+  }
+};
+
+const startBicicletasReservadasConciliacion = () => {
+  cron.schedule('*/30 * * * *', conciliarBicicletasReservadas);
+};
+
 module.exports = { 
   startSessionCleanup, 
   startAgendamientosCleanup, 
@@ -973,5 +1043,7 @@ module.exports = {
   verificarPrestamosVencidos,
   startScheduledNotifications,
   verificarNotificacionesProgramadas,
-  startMantenimientoPersonalizadoCron
+  startMantenimientoPersonalizadoCron,
+  conciliarBicicletasReservadas,
+  startBicicletasReservadasConciliacion
 };

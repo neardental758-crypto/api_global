@@ -304,13 +304,16 @@ const updateItem = async (req, res) => {
             }
         )
         
-        if (body.estado === "CANCELADA" && reserva) {
+        if ((body.estado === "CANCELADA" || body.estado === "FINALIZADA") && reserva && reserva.res_bicicleta) {
             await bicicletasModels.update(
                 {
                     bic_estado: "DISPONIBLE",
                 },
                 {
-                    where: { bic_id: reserva.res_bicicleta },
+                    where: {
+                        bic_id: reserva.res_bicicleta,
+                        bic_estado: "RESERVADA"
+                    },
                 }
             );
         }
@@ -324,6 +327,10 @@ const updateItem = async (req, res) => {
 const updateItemVehiculo = async (req, res) => {
     try {
         const { body } = req
+        const reserva = await reservasModels.findOne({
+            where: { res_id: body.res_id }
+        });
+
         const data = await reservasModels.update(
             {
                 res_bicicleta : body.res_bicicleta,
@@ -331,7 +338,19 @@ const updateItemVehiculo = async (req, res) => {
             {
                 where: { res_id : body.res_id },
             }
-        )
+        );
+
+        if (reserva && reserva.res_bicicleta && String(reserva.res_bicicleta) !== String(body.res_bicicleta)) {
+            await bicicletasModels.update(
+                { bic_estado: 'DISPONIBLE' },
+                { where: { bic_id: reserva.res_bicicleta, bic_estado: 'RESERVADA' } }
+            );
+            await bicicletasModels.update(
+                { bic_estado: 'RESERVADA' },
+                { where: { bic_id: body.res_bicicleta, bic_estado: 'DISPONIBLE' } }
+            );
+        }
+
         res.send('ok');
     } catch (error) {
         httpError(res, "ERROR_UPDATE_VEHICULO_RESERVA");
